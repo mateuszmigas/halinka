@@ -38,6 +38,8 @@ When a task is done, delete its file and its line here. A new task gets a file a
 - [orphan-sandboxes](orphan-sandboxes.md): a sweep of containers and checkouts with no run.
 - [pr-outcome](pr-outcome.md): the state of the pull request of a run (open, merged, closed).
 - [step-artifacts](step-artifacts.md): files of a step that the run keeps after the workspace TTL.
+- [agent-session-store](agent-session-store.md): a copy of the agent session outside the container, for a load after the TTL.
+- [stop-while-waiting](stop-while-waiting.md): stop the container while a run waits for a person.
 
 ## Later
 

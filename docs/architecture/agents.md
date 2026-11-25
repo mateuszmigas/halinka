@@ -223,6 +223,10 @@ started keeps running. A removed or changed key takes effect at the next agent s
 
 ## Decisions
 
+- The agent runs inside the sandbox, and the runner is its ACP client (core rule 2). Rejected: the agent loop on the
+  runner, with its tools in the sandbox through the ACP `fs/*` and `terminal/*` capabilities (the agents are
+  third-party CLIs that run their own tools; an agent on the host needs its own isolation; the proxy already keeps
+  the credential out of the sandbox; a run is not a chat, so a faster first token and less idle CPU give little).
 - ACP over stdio, with the update stored as it is. Rejected: a Halinka event union that maps each update (a second
   schema to keep in step, and it drops fields a later reader can need).
 - The engine owns the turn loop of one session per step, so gates, reminders, answers and chat share the agent's
