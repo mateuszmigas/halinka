@@ -404,17 +404,26 @@ export class WorkflowRunRepository {
   }
 
   // Call it in a transaction: the row stays locked for `claim` until the transaction ends.
-  async lockNextQueued(runnerId: number, sandboxKind: SandboxKind, skip: number[] = []) {
+  async lockNextQueued(
+    runnerId: number,
+    sandboxKind: SandboxKind,
+    { skip = [], onlyWorkflowRunId }: { skip?: number[]; onlyWorkflowRunId?: number } = {},
+  ) {
     const passed = [...skip];
     for (;;) {
-      const run = await this.lockNextCandidate(runnerId, sandboxKind, passed);
+      const run = await this.lockNextCandidate(runnerId, sandboxKind, passed, onlyWorkflowRunId);
       if (!run || run.concurrencyGroup === null) return run;
       if (await this.holdsGroup(run.id, run.repoId, run.concurrencyGroup)) return run;
       passed.push(run.id);
     }
   }
 
-  private async lockNextCandidate(runnerId: number, sandboxKind: SandboxKind, skip: number[]) {
+  private async lockNextCandidate(
+    runnerId: number,
+    sandboxKind: SandboxKind,
+    skip: number[],
+    onlyWorkflowRunId: number | undefined,
+  ) {
     const [run] = await this.db
       .select({
         id: workflowRuns.id,
@@ -435,6 +444,7 @@ export class WorkflowRunRepository {
           notDeleting,
           forRunner(runnerId),
           notInArray(workflowRuns.id, skip),
+          onlyWorkflowRunId === undefined ? undefined : eq(workflowRuns.id, onlyWorkflowRunId),
           canTake(runnerId),
           isFirstOfGroup,
           // A second process with a copy of the key can overwrite the kind on the runner row.

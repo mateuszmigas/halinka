@@ -256,6 +256,7 @@ export const syncRequestSchema = z.object({
   isSweep: z.boolean().optional(),
   // the process runs no agent test
   canTest: z.boolean().optional(),
+  onlyWorkflowRunId: idSchema.optional(),
 });
 export type SyncRequest = z.infer<typeof syncRequestSchema>;
 

@@ -125,6 +125,26 @@ describe("FileLocks", () => {
     expect(await new FileLocks(folder, "own").tryTake("run-1")).toBeUndefined();
   });
 
+  it("tells that another live process holds the lock", async () => {
+    const folder = await tempFolder();
+    await lockOfLiveProcess(folder);
+
+    expect(await new FileLocks(folder, "own").isHeld("run-1")).toBe(true);
+  });
+
+  it("tells that no process holds a stale lock", async () => {
+    const folder = await tempFolder();
+    const child = await liveProcess();
+    await writeFile(
+      join(folder, "run-1.lock"),
+      JSON.stringify({ pid: child.pid, instanceId: "other" }),
+    );
+    child.kill("SIGKILL");
+    await once(child, "exit");
+
+    expect(await new FileLocks(folder, "own").isHeld("run-1")).toBe(false);
+  });
+
   it("gives no lock without a wait while this process holds it", async () => {
     const locks = new FileLocks(await tempFolder(), "own");
     await locks.take("run-1", signal);

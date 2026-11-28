@@ -1,3 +1,4 @@
+import { codeOf } from "@halinka/protocol";
 import { type ApiError, apiIssues, isUnauthorized } from "@halinka/server/client";
 import { errorMessage } from "@halinka/utils/errors";
 
@@ -14,3 +15,6 @@ export const formatApiFailure = (error: ApiError, server: string) => {
   });
   return [errorMessage(error), ...details].join("\n  ");
 };
+
+export const isConnectionRefused = (error: unknown) =>
+  error instanceof Error && codeOf(error.cause) === "ECONNREFUSED";

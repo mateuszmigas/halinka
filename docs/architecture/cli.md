@@ -4,7 +4,7 @@ The commands of `halinka` and their rules. Read [overview.md](overview.md#config
 
 The `halinka` command (`apps/cli`) is the only Node entry. `main.ts` lists the commands and their usage. Repo
 configuration (`.halinka/`, committed) and instance configuration (`$HALINKA_HOME`, per machine) are separate: `init`
-writes only the first; `start`, `server` and `runner` write only the second.
+writes only the first; `start`, `server`, `runner` and a `run` that starts the server write only the second.
 
 ## Rules
 
@@ -47,7 +47,24 @@ writes only the first; `start`, `server` and `runner` write only the second.
 
 ## `halinka run`
 
-- Asks the server for a run of the repo and follows it. The CLI is not a runner: the runner of the repo executes the run.
+- Asks the server for a run of the repo and follows it. The runner of the repo executes the run.
+- When the server is the one of this machine (no selection, or `local`) and its URL refuses the connection, `run`
+  starts the server and a runner in its own process (`LocalInstance`, as `start`), on the port of `server.json`, with
+  `--runs-in` (default `devcontainer`). The runner claims only the run of the command
+  ([runners.md](runners.md#supervisor)). The process stops both when the run ends and the runner applied the
+  `stopped` spec of its sandbox, or after 60 s.
+- An embedded run that the runner does not claim at the first sync after its creation, and that has a wait reason,
+  cannot start: `run` cancels it and names the reason. When the runner stops before the run ends, `run` stops the
+  server and says that `halinka start` continues the run.
+- One `try`/`finally` stops the embedded server and runner on each path, and the stop at a Ctrl+C stays open until
+  then, so a second Ctrl+C does not kill the process.
+- An embedded server writes `isEmbedded` in `server.json` before it listens; another server deletes the file when it
+  takes `server.lock`. A `run` that finds `isEmbedded` while a live process holds `server.lock` refuses, because the
+  embedded runner claims only its own run. A crash leaves the flag, so the lock decides. When the URL refuses the connection and another process holds
+  `server.lock`, `run` tries again every 500 ms for up to 30 s: it continues as a client when the URL answers, and
+  starts the server itself when the lock is free.
+- While an embedded run executes, the other queued runs of the machine show no wait reason in the portal: the
+  runner is connected, and only its sync request names the one run.
 - Server fallback: this machine. `run` refuses a `.halinka/config.yml` that is not valid before it sends anything. A
   missing file goes to the server: a run of a repo that the server knows does not need it.
 - This machine must be a runner of the server. `run` registers the repo when `repos.list` does not show it for this
@@ -58,6 +75,7 @@ writes only the first; `start`, `server` and `runner` write only the second.
   can stop without an error. One read runs at a time, and at most one waits. Prints each new
   wait reason, and the portal link each time the run starts to wait for a person.
 - Exit code: 0 for `succeeded`, 1 for other results and refusals, 130 for Ctrl+C. Ctrl+C leaves the run running.
+  In an embedded run, Ctrl+C cancels the run, and the process stops when the run ends.
 
 ## `halinka start` and `halinka server`
 
@@ -171,6 +189,25 @@ Flags of `start` and `runner`:
   processes can open one database).
 - Ctrl+C in `run` leaves the run, and the exit code 130 tells a script that the run has no result yet. Rejected: Ctrl+C
   cancels the run (a closed terminal ends agent work that a person can still use).
+- When the local server does not answer, `run` starts the server and a runner in its own process, as `start` does, so
+  one command runs a workflow and the run still goes through the server. Rejected: the engine with a local
+  `ControlPlane` and no server (a second store for run state, no portal, no recovery, and each protocol change twice);
+  `run` starts `halinka start` in the background (a process with no owner for its stop and its log).
+- Ctrl+C in an embedded `run` cancels the run, because the process is the runner and its agent stops either way; the
+  checkpoint commits stay, and a message reopens the run. Rejected: the run goes back to the queue (it starts again
+  with no question at the next `start` or `run`, and its agent costs money again); a question at the first Ctrl+C
+  (one more step for a user who wants to stop).
+- The runner of an embedded `run` executes only the run of the command: its sync request names the run, and the
+  server claims only that run. Rejected: every queued run, as `start` does (old runs start with no question, cost
+  money, and keep the process open); refuse while other runs are queued (one more step for the user).
+- A second `run` while an embedded one runs is refused, with the remedy: wait, or use `start` for more runs at the
+  same time. Rejected: the first process also executes the second run (its Ctrl+C then cancels both, and the second
+  terminal needs a way to give its run to the first); the second `run` waits for the first to stop (a wait with no
+  limit and no word).
+- An embedded run that cannot start is cancelled, with the reason. Rejected: leave it queued (the next `start` or
+  `run` executes it with no question); follow it (nothing changes while the process waits).
+- Other queued runs show no wait reason during an embedded run. Rejected: a wait reason from the server for a
+  runner that claims one run (state of each connection in the server, for a server that lives for one run).
 - `run` checks `repos.list` before `repos.register`, because a person who may run a repo may not register it.
   Rejected: fail for an unknown repo (one more step for the user).
 - A CLI token acts only for itself: it cannot approve a login, or list or end another token, so a leaked token cannot

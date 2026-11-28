@@ -40,6 +40,7 @@ When a task is done, delete its file and its line here. A new task gets a file a
 - [step-artifacts](step-artifacts.md): files of a step that the run keeps after the workspace TTL.
 - [agent-session-store](agent-session-store.md): a copy of the agent session outside the container, for a load after the TTL.
 - [stop-while-waiting](stop-while-waiting.md): stop the container while a run waits for a person.
+- [run-without-server](run-without-server.md): small fixes of `halinka run` with its own server.
 
 ## Later
 

@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { pathExists } from "@halinka/utils/fs";
 import { expect } from "@playwright/test";
 
 import { shellWorkflow, test, type TestHalinka } from "../utils";
@@ -313,5 +314,184 @@ test.describe("halinka run", () => {
     const cli = await halinka.run(["run"]).expectExit(1);
 
     await cli.expectOutput("Give one workflow.");
+  });
+});
+
+test.describe("halinka run without a server", () => {
+  test("runs the workflow when the server of this machine does not run", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+
+    const cli = await halinka
+      .run(["run", "build", "--runs-in", "worktree"], repo.path)
+      .expectExit(0);
+
+    await cli.expectOutput("built");
+    await cli.expectOutput("Run 1: succeeded");
+  });
+
+  test("stops its server when the run ends", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+
+    await halinka.run(["run", "build", "--runs-in", "worktree"], repo.path).expectExit(0);
+
+    expect(await pathExists(join(halinka.home, "server.json"))).toBe(false);
+  });
+
+  test("stops its server at a Ctrl+C before the runner connects", async ({ halinka }) => {
+    await halinka.installSlowDocker();
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+    const cli = halinka.run(["run", "build", "--runs-in", "devcontainer"], repo.path);
+    await cli.expectOutput("listening on");
+
+    cli.interrupt();
+
+    await cli.expectExit(130);
+    expect(await pathExists(join(halinka.home, "server.json"))).toBe(false);
+  });
+
+  test("cancels the run at a Ctrl+C", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({ "ship.yml": approvalWorkflow });
+    const cli = halinka.run(["run", "ship", "--runs-in", "worktree"], repo.path);
+    await cli.expectOutput("The run waits for a person");
+
+    cli.interrupt();
+
+    await cli.expectExit(130);
+    await cli.expectOutput("Run 1: cancelled");
+    expect(await pathExists(join(halinka.home, "server.json"))).toBe(false);
+  });
+
+  test("stops its server at a second Ctrl+C during the cancel", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({ "ship.yml": approvalWorkflow });
+    const cli = halinka.run(["run", "ship", "--runs-in", "worktree"], repo.path);
+    await cli.expectOutput("The run waits for a person");
+
+    cli.interrupt();
+    await cli.expectOutput("Run 1: cancelled");
+    cli.interrupt();
+
+    await cli.expectExit(130);
+    expect(await pathExists(join(halinka.home, "server.json"))).toBe(false);
+  });
+
+  test("stops its server when the server refuses the run", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+
+    const cli = await halinka
+      .run(["run", "missing", "--runs-in", "worktree"], repo.path)
+      .expectExit(1);
+
+    await cli.expectOutput("missing");
+    expect(await pathExists(join(halinka.home, "server.json"))).toBe(false);
+  });
+
+  test("cancels a run that cannot start with its reason", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+
+    const cli = await halinka
+      .run(["run", "build", "--runs-in", "devcontainer"], repo.path)
+      .expectExit(1);
+
+    await cli.expectOutput("Run 1 cannot start: ");
+    await cli.expectOutput("halinka run cancelled it.");
+  });
+
+  test("executes only the run of the command", async ({ halinka }) => {
+    const repo = await halinka.createRepoWithWorkflows({
+      "older.yml": shellWorkflow("echo older", "Older"),
+      "build.yml": shellWorkflow("echo built"),
+    });
+    const server = await halinka.start(["--runs-in", "devcontainer"], repo.path);
+    await server.expectRepoRegistered(repo.path);
+    const older = halinka.run(["run", "older"], repo.path);
+    await older.expectOutput("Run 1:");
+    older.interrupt();
+    await older.expectExit(130);
+    await server.stop();
+    await halinka.selectFreeLocalPort();
+
+    await halinka.run(["run", "build", "--runs-in", "worktree"], repo.path).expectExit(0);
+
+    const after = await halinka.startServer();
+    expect(await after.get("/api/runs/1")).toMatchObject({ status: "queued" });
+    await after.stop();
+  });
+
+  test("refuses a second run while a run uses the server of this machine", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const repo = await halinka.createRepoWithWorkflows({
+      "ship.yml": approvalWorkflow,
+      "build.yml": shellWorkflow("echo built"),
+    });
+    const first = halinka.run(["run", "ship", "--runs-in", "worktree"], repo.path);
+    await first.expectOutput("The run waits for a person");
+
+    const second = await halinka.run(["run", "build"], repo.path).expectExit(1);
+
+    await second.expectOutput("Another halinka run uses the server of this machine");
+  });
+
+  test("stops its server when another process runs as the runner", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    await halinka.holdRunnerLock();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+
+    const cli = await halinka
+      .run(["run", "build", "--runs-in", "worktree"], repo.path)
+      .expectExit(1);
+
+    await cli.expectOutput("Another Halinka process runs as the runner");
+    expect(await pathExists(join(halinka.home, "server.json"))).toBe(false);
+  });
+
+  test("starts its server when the process that held the server lock ends", async ({ halinka }) => {
+    await halinka.selectFreeLocalPort();
+    const holder = await halinka.holdServerLock();
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+    const cli = halinka.run(["run", "build", "--runs-in", "worktree"], repo.path);
+    await cli.expectOutput("halinka run waits up to 30 s");
+
+    holder.kill();
+
+    await cli.expectExit(0);
+    await cli.expectOutput("Run 1: succeeded");
+  });
+
+  test("does not refuse a run for an embedded server.json that a crash left", async ({
+    halinka,
+  }) => {
+    const url = await halinka.startFakeServer((_request, response) => {
+      response.statusCode = 404;
+      response.end();
+    });
+    await halinka.writeLocalServer(url, true);
+    const repo = await halinka.createRepoWithWorkflows({
+      "build.yml": shellWorkflow("echo built"),
+    });
+
+    const cli = await halinka.run(["run", "build"], repo.path).expectExit(1);
+
+    await cli.expectNoOutputAtClose("Another halinka run uses the server");
   });
 });

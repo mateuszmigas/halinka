@@ -8,23 +8,32 @@ export const defaultPort = 7070;
 
 const urlPath = () => join(halinkaHome(), "server.json");
 
-const parseUrl = (text: string) => {
+const parseFile = (text: string) => {
   try {
-    const { url } = JSON.parse(text) as { url?: unknown };
-    return typeof url === "string" ? url : undefined;
+    const { url, isEmbedded } = JSON.parse(text) as { url?: unknown; isEmbedded?: unknown };
+    return typeof url === "string" ? { url, isEmbedded: isEmbedded === true } : undefined;
   } catch {
     return undefined;
   }
 };
 
-export const readLocalServerUrl = async () => {
+// `isEmbedded`: `halinka run` started the server for its run.
+export const readLocalServer = async () => {
   const text = await readTextFile(urlPath());
-  if (text === undefined) return `http://127.0.0.1:${defaultPort}`;
-  const url = parseUrl(text);
-  if (url === undefined) throw new Error(`${urlPath()} has no server URL. Remove the file.`);
-  return url;
+  if (text === undefined) return { url: `http://127.0.0.1:${defaultPort}`, isEmbedded: false };
+  const server = parseFile(text);
+  if (server === undefined) throw new Error(`${urlPath()} has no server URL. Remove the file.`);
+  return server;
 };
 
-export const writeLocalServerUrl = (url: string) => replaceFile(urlPath(), JSON.stringify({ url }));
+export const readLocalServerUrl = async () => (await readLocalServer()).url;
+
+export const serverHeldReason = () =>
+  `Another Halinka process runs the server of ${halinkaHome()}. Stop it first.`;
+
+export const localServerPort = (url: string) => Number(new URL(url).port) || defaultPort;
+
+export const writeLocalServer = (url: string, isEmbedded: boolean) =>
+  replaceFile(urlPath(), JSON.stringify({ url, isEmbedded }));
 
 export const deleteLocalServerUrl = () => rm(urlPath(), { force: true });

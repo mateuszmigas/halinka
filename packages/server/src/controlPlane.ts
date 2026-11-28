@@ -217,6 +217,7 @@ export class ServerControlPlane implements ControlPlane {
     capabilities,
     isSweep = false,
     canTest = false,
+    onlyWorkflowRunId,
   }: SyncRequest): Promise<SyncResult> {
     const { runnerId, instanceId, publicKey } = this.process;
     // Own transaction: in the next one, this update of the runner row can deadlock or block syncs.
@@ -279,7 +280,10 @@ export class ServerControlPlane implements ControlPlane {
         return { run, lease: { workflowRunId: run.id, lease: run.leaseToken } };
       };
       while (claimed.length < capacity) {
-        const next = await workflowRun.lockNextQueued(runnerId, capabilities.sandboxKind, skip);
+        const next = await workflowRun.lockNextQueued(runnerId, capabilities.sandboxKind, {
+          skip,
+          onlyWorkflowRunId,
+        });
         if (!next) break;
         if (isOlderSchema(next)) {
           const { lease } = await claimRun(next.id);

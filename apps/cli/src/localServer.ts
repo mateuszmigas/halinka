@@ -10,7 +10,7 @@ import { halinkaHome } from "@halinka/utils/halinkaHome";
 
 import { fail, failWithError } from "./args";
 import { loadMasterKey } from "./loadMasterKey";
-import { deleteLocalServerUrl, writeLocalServerUrl } from "./localServerUrl";
+import { deleteLocalServerUrl, writeLocalServer } from "./localServerUrl";
 import { isSourceBuild, readBuild, readComposeVersion } from "./readBuild";
 
 // The package has it next to the code, and a checkout has it in the portal app.
@@ -34,6 +34,8 @@ const readAuthConfig = () => {
   }
 };
 
+type StartOptions = { hasLogin?: boolean; host?: string; isEmbedded?: boolean };
+
 export class LocalServer {
   private constructor(
     readonly server: Server,
@@ -42,17 +44,16 @@ export class LocalServer {
     private readonly release: Release,
   ) {}
 
-  // `hasLogin`: `halinka server` can have a login; `halinka start` is for this machine.
+  // `undefined` when another process holds server.lock. `hasLogin`: `halinka server` can have a login.
   static async start(
     port: number,
-    { hasLogin = false, host }: { hasLogin?: boolean; host?: string } = {},
+    { hasLogin = false, host, isEmbedded = false }: StartOptions = {},
   ) {
     const auth = hasLogin ? readAuthConfig() : undefined;
     const home = halinkaHome();
     // Two processes must not open one PGlite folder.
-    const release =
-      (await new FileLocks(home, randomUUID()).tryTake("server")) ??
-      fail(`Another Halinka process runs the server of ${home}. Stop it first.`);
+    const release = await new FileLocks(home, randomUUID()).tryTake("server");
+    if (!release) return undefined;
     const masterKey = await loadMasterKey({ hasLogin: auth !== undefined }).catch(failWithError);
     const portalFolder = await findPortalFolder();
     const build = await readBuild();
@@ -74,8 +75,14 @@ export class LocalServer {
         },
       }),
     });
-    await server.start().catch((error: unknown) => fail(errorMessage(error)));
-    await writeLocalServerUrl(server.url);
+    // A `halinka run` reads `isEmbedded` when the server answers; the port of an embedded server is never 0.
+    if (isEmbedded) await writeLocalServer(`http://127.0.0.1:${port}`, true);
+    else await deleteLocalServerUrl();
+    await server.start().catch(async (error: unknown) => {
+      if (isEmbedded) await deleteLocalServerUrl();
+      return fail(errorMessage(error));
+    });
+    await writeLocalServer(server.url, isEmbedded);
     return new LocalServer(server, build, portalFolder !== undefined, release);
   }
 

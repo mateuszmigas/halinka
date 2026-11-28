@@ -110,6 +110,15 @@ describe("RunFollower", () => {
     expect(run).toMatchObject({ status: "expired" });
   });
 
+  it("gives no run for a signal that is already aborted", async () => {
+    const { follower, abort } = setUp({ answers: [runIn("running")] });
+    abort.abort();
+
+    const run = await follower.follow(abort.signal);
+
+    expect(run).toBeUndefined();
+  });
+
   it("prints each new wait reason once", async () => {
     const { follower, abort, output } = setUp({
       answers: [

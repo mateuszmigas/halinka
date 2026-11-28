@@ -93,6 +93,12 @@ export class FileLocks {
     }
   }
 
+  // Reads the lock and takes nothing, so a concurrent take does not fail.
+  async isHeld(name: string) {
+    const text = await readTextFile(this.pathOf(name));
+    return text !== undefined && (await this.findLiveHolder(text)) !== undefined;
+  }
+
   // `undefined` also while another task of this process holds the lock.
   async tryTake(name: string) {
     const attempt = await this.attempt(name);

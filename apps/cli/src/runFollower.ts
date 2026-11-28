@@ -34,6 +34,7 @@ export class RunFollower {
   constructor(private readonly options: RunFollowerOptions) {}
 
   async follow(signal: AbortSignal) {
+    if (signal.aborted) return undefined;
     const { api, workflowRunId, pollMs } = this.options;
     signal.addEventListener("abort", () => this.ended.resolve(undefined), { once: true });
     const watch = watchRun({

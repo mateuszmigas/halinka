@@ -5,6 +5,7 @@ import {
   conflict,
   type RunnerAcceptor,
   type RunnerSession,
+  type SyncRequest,
   type SyncResult,
 } from "@halinka/protocol";
 import { InMemoryTransport } from "@halinka/protocol/inMemoryTransport";
@@ -31,6 +32,7 @@ class FakeServer implements RunnerAcceptor {
   session: RunnerSession | undefined;
   isEnded = false;
   readonly syncs: SyncResult[] = [];
+  readonly syncRequests: SyncRequest[] = [];
   readonly finishRun = vi.fn(async () => {});
   readonly finishAgentTest = vi.fn(async () => {});
   onAccept: (session: RunnerSession) => Promise<void> = async () => {};
@@ -39,8 +41,11 @@ class FakeServer implements RunnerAcceptor {
     this.session = session;
     await this.onAccept(session);
     const plane = fakePlane({
-      sync: async ({ held }) =>
-        this.syncs.shift() ?? { ...nothing, keep: held.map(({ workflowRunId }) => workflowRunId) },
+      sync: async (request) => {
+        this.syncRequests.push(request);
+        const keep = request.held.map(({ workflowRunId }) => workflowRunId);
+        return this.syncs.shift() ?? { ...nothing, keep };
+      },
       finishRun: this.finishRun,
       finishAgentTest: this.finishAgentTest,
       readMirrorAccess: async () => {
@@ -55,13 +60,19 @@ class FakeServer implements RunnerAcceptor {
   }
 }
 
-const createRunner = async (server: FakeServer, home?: string, folderRoots?: string[]) => {
+const createRunner = async (
+  server: FakeServer,
+  home?: string,
+  folderRoots?: string[],
+  isSingleRun = false,
+) => {
   const runner = new Runner(new InMemoryTransport(server, "key"), {
     home: home ?? (await tempFolder()),
     build: testBuild,
     sandboxKind: "worktree",
     capacity: 1,
     ...(folderRoots && { folderRoots }),
+    isSingleRun,
   });
   onTestFinished(() => runner.stop());
   return runner;
@@ -301,6 +312,21 @@ describe("Runner", () => {
     await start(server);
 
     expect(await pushing.promise).toBe("The runner is not ready");
+  });
+
+  it("claims nothing in single-run mode before a run is named", async () => {
+    const server = new FakeServer();
+    const runner = await createRunner(server, undefined, undefined, true);
+
+    await runner.start();
+
+    await vi.waitFor(() => expect(server.syncRequests[0]).toMatchObject({ capacity: 0 }));
+  });
+
+  it("refuses claimOnly before the runner is ready", async () => {
+    const runner = await createRunner(new FakeServer());
+
+    await expect(runner.claimOnly(1)).rejects.toThrow("The runner is not ready");
   });
 
   it("fails a claimed run of a GitHub repo when the server gives no access", async () => {

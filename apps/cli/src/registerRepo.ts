@@ -1,10 +1,10 @@
-import { codeOf } from "@halinka/protocol";
 import { readRunnerKey } from "@halinka/runner/runnerKey";
 import { createApiClient, isUnauthorized, ORPCError } from "@halinka/server/client";
 import { errorMessage } from "@halinka/utils/errors";
 import { halinkaHome } from "@halinka/utils/halinkaHome";
 import type { Result } from "@halinka/utils/result";
 
+import { isConnectionRefused } from "./apiFailure";
 import { logInHint, readToken } from "./logins";
 
 export type RegisterRepoOptions = {
@@ -30,9 +30,8 @@ const notRunnerHint = (server: string) =>
 const failure = (error: unknown, server: string) => {
   if (isUnauthorized(error)) return problem("no_login", logInHint(server));
   if (error instanceof ORPCError) return problem("refused", error.message);
-  const isRefused = error instanceof Error && codeOf(error.cause) === "ECONNREFUSED";
   return problem(
-    isRefused ? "unreachable" : "refused",
+    isConnectionRefused(error) ? "unreachable" : "refused",
     `${server} did not answer. Check that the server runs.`,
   );
 };

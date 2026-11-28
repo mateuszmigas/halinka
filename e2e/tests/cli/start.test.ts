@@ -441,6 +441,15 @@ test.describe("halinka start", () => {
     await cli.expectNoOutputAtClose("runner connected");
   });
 
+  test("refuses to start while another process holds the server", async ({ halinka }) => {
+    await halinka.holdServerLock();
+
+    const cli = halinka.run(["start", "--port", "0", "--runs-in", "worktree"]);
+
+    await cli.expectExit(1);
+    await cli.expectOutput("Another Halinka process runs the server of");
+  });
+
   test("stops the server when the runner cannot start", async ({ halinka }) => {
     await halinka.holdRunnerLock();
 

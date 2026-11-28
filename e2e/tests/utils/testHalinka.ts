@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { type FakeTurn, fakeAcpAgentCommand, fakeAgentPrompt } from "@halinka/agents/testing";
 import { type AgentPresetId, agentPresets } from "@halinka/presets";
 import { pathExists } from "@halinka/utils/fs";
+import { writeFiles } from "@halinka/utils/testing";
 import { expect } from "@playwright/test";
 
 import { HalinkaProcess } from "./halinkaProcess";
@@ -65,6 +66,19 @@ export class TestHalinka {
     this.env = rest;
   }
 
+  // Parallel tests: `run` starts its server on the port of server.json.
+  async selectFreeLocalPort() {
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    server.close();
+    await this.writeLocalServer(`http://127.0.0.1:${port}`);
+  }
+
+  writeLocalServer(url: string, isEmbedded = false) {
+    return writeFiles(this.home, { "server.json": JSON.stringify({ url, isEmbedded }) });
+  }
+
   setServerUrl(url: string) {
     this.env = { ...this.env, HALINKA_SERVER_URL: url };
   }
@@ -105,15 +119,19 @@ export class TestHalinka {
     );
   }
 
-  async startInRepo(workflows: Record<string, string>) {
+  createRepoWithWorkflows(workflows: Record<string, string>) {
     const files = Object.entries(workflows).map(([name, source]) => [
       `.halinka/workflows/${name}`,
       source,
     ]);
-    const repo = await this.createRepo({
+    return this.createRepo({
       ".halinka/config.yml": "schema_version: 1\n",
       ...Object.fromEntries(files),
     });
+  }
+
+  async startInRepo(workflows: Record<string, string>) {
+    const repo = await this.createRepoWithWorkflows(workflows);
     const server = await this.start([], repo.path);
     await server.expectRepoRegistered(repo.path);
     return { repo, server };
@@ -192,6 +210,10 @@ export class TestHalinka {
 
   holdRunnerLock() {
     return this.holdLock(join(this.home, "runner.lock"));
+  }
+
+  holdServerLock() {
+    return this.holdLock(join(this.home, "server.lock"));
   }
 
   private async holdLock(path: string) {

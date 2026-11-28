@@ -57,6 +57,7 @@ type RunnerOptions = {
   // Without it, the server reaches every folder of the runner user: for `halinka start`.
   folderRoots?: string[];
   onFailedAttempt?: (error: Error) => void;
+  isSingleRun?: boolean;
 };
 
 type Connected = {
@@ -105,6 +106,15 @@ export class Runner {
   // After a failed update: the server then asks this process for no update, which would fail again.
   refuseUpdates() {
     this.isRefusingUpdates = true;
+  }
+
+  async claimOnly(workflowRunId: number) {
+    return this.ready().supervisor.claimOnly(workflowRunId);
+  }
+
+  private ready() {
+    if (!this.connected) throw new Error("The runner is not ready");
+    return this.connected;
   }
 
   start() {
@@ -194,10 +204,6 @@ export class Runner {
         await requirePlaceInRoots(input);
         return command(input);
       };
-    const ready = () => {
-      if (!this.connected) throw new Error("The runner is not ready");
-      return this.connected;
-    };
     const commands: RunnerCommands = {
       wake: async () => this.connected?.supervisor.wake(),
       readRepo: inRoots(readRepo),
@@ -206,11 +212,11 @@ export class Runner {
       listFolders: roots ? listFoldersIn(roots) : listFolders,
       listDevcontainers: inRoots(listDevcontainers),
       setUpRepo: inRoots(setUpRepo),
-      pushBranch: inRoots((input) => ready().pusher.push(input)),
-      openPullRequest: inRoots((input) => ready().pusher.openPullRequest(input)),
+      pushBranch: inRoots((input) => this.ready().pusher.push(input)),
+      openPullRequest: inRoots((input) => this.ready().pusher.openPullRequest(input)),
       openRelay: async ({ relayId, workflowRunId }) => {
         if (sandboxKind !== "devcontainer") throw new Error("This runner runs no containers");
-        const connected = ready();
+        const connected = this.ready();
         const processes = await connected.containers.inspectProcesses(workflowRunId);
         const stream = await connected.connection.openRelay(relayId);
         connected.relays.serve(workflowRunId, processes, stream);
@@ -308,6 +314,7 @@ export class Runner {
         this.stopInBackground();
       },
       execute: (run, inbox, signal) => executor.execute(run, inbox, signal),
+      isSingleRun: this.options.isSingleRun,
     });
     supervisor.start();
     codexLogins.start();

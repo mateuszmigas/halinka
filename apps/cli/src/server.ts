@@ -1,5 +1,6 @@
-import { parseCommandArgs, portFlag, parsePort } from "./args";
+import { fail, parseCommandArgs, portFlag, parsePort } from "./args";
 import { LocalServer } from "./localServer";
+import { serverHeldReason } from "./localServerUrl";
 import { stopOnSignals } from "./signals";
 
 const usage = `Usage: halinka server [options]
@@ -10,10 +11,11 @@ ${portFlag.usage}
 
 export const server = async (args: string[]) => {
   const flags = parseCommandArgs(args, { ...portFlag.option, host: { type: "string" } }, usage);
-  const local = await LocalServer.start(parsePort(flags.port, usage), {
-    hasLogin: true,
-    ...(flags.host && { host: flags.host }),
-  });
+  const local =
+    (await LocalServer.start(parsePort(flags.port, usage), {
+      hasLogin: true,
+      ...(flags.host && { host: flags.host }),
+    })) ?? fail(serverHeldReason());
   stopOnSignals(() => local.stop());
   local.announce();
 };

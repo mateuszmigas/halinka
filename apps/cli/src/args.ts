@@ -56,7 +56,7 @@ export const parsePort = (value: string, usage: string) => {
     : failWithUsage(`--port must be a number from 0 to 65535. Got "${value}".`, usage);
 };
 
-const runsInFlag = {
+export const runsInFlag = {
   usage:
     "  --runs-in <devcontainer|worktree>  Where the runner runs workflows (default: devcontainer)",
   option: { "runs-in": { type: "string", default: "devcontainer" } },
@@ -154,7 +154,7 @@ export const parseLimits = (values: { memory?: string; cpus?: string }, usage: s
   cpus: parseCpus(values.cpus, usage),
 });
 
-const parseRunsIn = (value: string, usage: string) =>
+export const parseRunsIn = (value: string, usage: string) =>
   sandboxKinds.find((kind) => kind === value) ??
   failWithUsage(`Unknown --runs-in "${value}".`, usage);
 

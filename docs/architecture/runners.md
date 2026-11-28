@@ -152,7 +152,10 @@ the process holds.
   can execute. The answer: `keep` (the held runs that the server still wants executed), `claimed` (new runs with their
   lease, snapshot and recorded steps), `answers`, `messages`, `sandboxes` (specs to apply) and an agent test
   ([agents.md](agents.md#agent-test)). A run that this process holds but did not list is queued again, as after a
-  crash.
+  crash. `onlyWorkflowRunId` limits the claim to that run. A runner with `isSingleRun` (the embedded runner of
+  `halinka run`) sends `capacity` 0 until `claimOnly` names its run, then that id, and never takes an agent test. `claimOnly` settles
+  after the next sync, so its caller then reads a wait reason that the current capabilities give. It rejects when the
+  runner stops.
 - Results: the supervisor sends `succeeded` or `failed` as the engine gives, `cancelled` for a run that left `keep`,
   `failed` for an engine that threw, and nothing when the runner stops or the lease is lost. It cuts the error to 8000
   characters. A result that the server refuses goes again once as `failed`. When the server refuses `failed` too, the
@@ -410,3 +413,10 @@ The sandbox of each run (container and checkout) is stored on the server, and th
   `Restart=on-failure` (a runner that a stray SIGTERM stopped stays stopped until a reboot).
 - The protocol match stays exact. Rejected: a range of N and N-1 (each bump keeps the old shapes on both sides; lease
   recovery covers the gap).
+- An embedded runner limits its claims with `onlyWorkflowRunId` in `sync`, and sends `capacity` 0 until it knows the
+  run, because a `local` repo needs the connected runner to create the run. No `protocolVersion` change: the field is
+  optional, and only the runner in the process of the server sends it. It still applies the sandbox specs of the other
+  runs of the machine, because they are desired state that costs no agent work. Rejected: a `null` id that means "claim
+  nothing" (a third value on the wire for what `capacity` 0 says); a scope in the server per connection (state of the
+  CLI in the server, and `plane.sync` cannot test it); a filter of the sandbox specs (containers that a crash left keep
+  running).

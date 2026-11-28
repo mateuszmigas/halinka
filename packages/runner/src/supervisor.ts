@@ -48,6 +48,7 @@ export type SupervisorOptions = {
   agentTests: Pick<AgentTests, "isFree" | "start">;
   // The server asked for a restart into its build, and the process may restart now.
   onUpdate?: () => void;
+  isSingleRun?: boolean;
 };
 
 type AbortCause = "cancel" | "stop";
@@ -70,6 +71,8 @@ export class Supervisor {
   private syncs = 0;
   private isWoken = false;
   private endIdle = () => {};
+  private onlyWorkflowRunId: number | undefined;
+  private namedSync: PromiseWithResolvers<void> | undefined;
 
   constructor(private readonly options: SupervisorOptions) {
     this.capabilities = options.capabilities;
@@ -86,6 +89,14 @@ export class Supervisor {
     this.endIdle();
   }
 
+  // Settles after a sync that names the run; rejects at the stop.
+  claimOnly(workflowRunId: number) {
+    this.onlyWorkflowRunId = workflowRunId;
+    this.namedSync = Promise.withResolvers<void>();
+    this.wake();
+    return this.namedSync.promise;
+  }
+
   held() {
     return [...this.registry.values()].map(({ lease }) => lease);
   }
@@ -96,6 +107,7 @@ export class Supervisor {
 
   async stop({ isGivingBack = true }: { isGivingBack?: boolean } = {}) {
     this.stopping.abort();
+    this.namedSync?.reject(new Error("The runner stopped"));
     for (const entry of this.registry.values()) this.abort(entry, "stop");
     this.endIdle();
     await this.looping;
@@ -111,10 +123,12 @@ export class Supervisor {
 
   // Register claimed runs before the next `sync`, or the server gives them back.
   private async loop() {
-    const { plane, capacity, sandboxes, agentTests } = this.options;
+    const { plane, capacity, sandboxes, agentTests, isSingleRun } = this.options;
     while (!this.stopping.signal.aborted) {
       this.isWoken = false;
       if (++this.syncs % capabilitiesSyncs === 0) this.inspectCapabilities();
+      const isWaitingForRun = isSingleRun && this.onlyWorkflowRunId === undefined;
+      const { namedSync } = this;
       try {
         const isSweep = sandboxes.isSweepDue();
         const {
@@ -127,10 +141,11 @@ export class Supervisor {
           update,
         } = await plane.sync({
           held: this.held(),
-          capacity: Math.max(0, capacity - this.busyRuns()),
+          capacity: isWaitingForRun ? 0 : Math.max(0, capacity - this.busyRuns()),
           capabilities: this.capabilities,
           isSweep,
-          canTest: agentTests.isFree(),
+          canTest: !isSingleRun && agentTests.isFree(),
+          onlyWorkflowRunId: this.onlyWorkflowRunId,
         });
         if (this.stopping.signal.aborted) break;
         const kept = new Set(keep);
@@ -149,6 +164,7 @@ export class Supervisor {
         if (isSweep) sandboxes.sweep(unheld);
         else sandboxes.apply(unheld);
         if (agentTest) agentTests.start(agentTest);
+        namedSync?.resolve();
         const isIdle = this.registry.size === 0 && agentTests.isFree();
         if (update === "now" || (update === "when_idle" && isIdle)) {
           this.options.onUpdate?.();

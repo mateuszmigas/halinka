@@ -896,6 +896,22 @@ describe("sync", () => {
     ).toEqual([]);
   });
 
+  it("claims only the run that the sync names", async () => {
+    const { plane, queue, readStatus } = await connect();
+    const older = await queue();
+    const named = await queue();
+
+    const { claimed } = await plane.sync({
+      held: [],
+      capacity: 2,
+      capabilities: worktreeRunner,
+      onlyWorkflowRunId: named,
+    });
+
+    expect(claimed.map(({ lease }) => lease.workflowRunId)).toEqual([named]);
+    expect(await readStatus(older)).toBe("queued");
+  });
+
   it("keeps the session of a finished attempt at a later agent_session event", async () => {
     const { plane, claimOne, requeue, claimed, attemptId } = await claimRunningAttempt();
     await plane.finishAttempt(claimed.lease, attemptId, {

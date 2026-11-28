@@ -95,6 +95,7 @@ type SetUpOptions = {
   isFree?: boolean;
   isSweepDue?: boolean;
   refuse?: (lease: RunLease, result: RunResult) => Error | undefined;
+  isSingleRun?: boolean;
 };
 
 const setUp = (
@@ -109,6 +110,7 @@ const setUp = (
     isFree = true,
     isSweepDue = false,
     refuse = () => undefined,
+    isSingleRun,
   }: SetUpOptions = {},
 ) => {
   const fake = createFakePlane(refuse);
@@ -139,6 +141,7 @@ const setUp = (
     agentTests: { isFree: () => isFree, start: (test) => startedTests.push(test) },
     onClaim,
     onUpdate,
+    isSingleRun,
   });
   supervisor.start();
   onTestFinished(() => supervisor.stop());
@@ -224,6 +227,37 @@ describe("Supervisor", () => {
       await vi.waitFor(() => expect(syncs[0]?.canTest).toBe(isFree));
     },
   );
+
+  it("claims nothing in single-run mode at a wake before a run is named", async () => {
+    const { syncs, syncTimes } = setUp(undefined, { isSingleRun: true });
+
+    await syncTimes(2);
+
+    expect(syncs.map(({ capacity }) => capacity)).toEqual([0, 0]);
+  });
+
+  it("takes no agent test in single-run mode", async () => {
+    const { syncs } = setUp(undefined, { isSingleRun: true, isFree: true });
+
+    await vi.waitFor(() => expect(syncs[0]?.canTest).toBe(false));
+  });
+
+  it("settles claimOnly after a sync that names the run", async () => {
+    const { supervisor, syncs } = setUp(undefined, { isSingleRun: true });
+
+    await supervisor.claimOnly(7);
+
+    expect(syncs.at(-1)).toMatchObject({ capacity: 1, onlyWorkflowRunId: 7 });
+  });
+
+  it("rejects claimOnly at the stop", async () => {
+    const { supervisor } = setUp(undefined, { isSingleRun: true });
+    const claiming = supervisor.claimOnly(7);
+
+    await supervisor.stop();
+
+    await expect(claiming).rejects.toThrow("The runner stopped");
+  });
 
   it("tells of a claim before the engine of the run starts", async () => {
     const order: string[] = [];
